@@ -1,25 +1,22 @@
 import logging
-import json
 
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.exceptions import ParseError
-from rest_framework import status
 from rest_framework.authentication import BasicAuthentication
-from rest_framework.permissions import IsAuthenticated
 from django.contrib.auth.models import User
 
 # edx imports
 from common.djangoapps.student import auth
 from common.djangoapps.student.models import CourseEnrollment
 from common.djangoapps.student.roles import CourseInstructorRole, CourseStaffRole
+from opaque_keys import InvalidKeyError
 from opaque_keys.edx.keys import CourseKey
-from cms.djangoapps.contentstore.views.user import _course_team_user
+
+from .permissions import IsServiceAccount
 
 
 log = logging.getLogger(__name__)
-
-USERNAME = 'admin' # the user who will be associated with new courses
 
 ROLE_TYPE_MAPPINGS = {
     "staff": CourseStaffRole,
@@ -38,13 +35,23 @@ def validate_param_value(param, options):
         msg = { "error": "Parameter 'role' has to be one of '{}'".format(options) }
         log.info(msg)
         raise ParseError(msg)
+
+def parse_course_key(course_key_string):
+    try:
+        return CourseKey.from_string(course_key_string)
+    except InvalidKeyError:
+        msg = {"error": "Invalid course key '{}'.".format(course_key_string)}
+        log.info(msg)
+        raise ParseError(msg)
+
+
 class CourseView(APIView):
 
     authentication_classes = [BasicAuthentication]
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsServiceAccount]
 
     def post(self, request, course_key_string):
-        course_key = CourseKey.from_string(course_key_string)
+        course_key = parse_course_key(course_key_string)
 
         email = request.data.get("email", None)
         validate_param_exist(email, "email")
@@ -73,7 +80,7 @@ class CourseView(APIView):
 
 
     def delete(self, request, course_key_string):
-        course_key = CourseKey.from_string(course_key_string)
+        course_key = parse_course_key(course_key_string)
 
         email = request.data.get("email", None)
         validate_param_exist(email, "email")
@@ -85,8 +92,6 @@ class CourseView(APIView):
                 "error": "Could not find user by email address '{email}'".format(email=email)
             }
             return Response(msg, 404)
-
-        auth.get_user_permissions(request.user, course_key)
 
         auth.remove_users(request.user, CourseStaffRole(course_key), user)
         auth.remove_users(request.user, CourseInstructorRole(course_key), user)
